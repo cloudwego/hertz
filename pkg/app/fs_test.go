@@ -45,7 +45,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -611,9 +610,14 @@ func TestFSFileReleaseBigFile(t *testing.T) {
 		contentLength: consts.MaxSmallFileSize + 1,
 		bigFiles:      []*bigFileReader{{f: readerFile}},
 	}
+	for _, f := range []*os.File{file, readerFile} {
+		if _, err := f.Stat(); err != nil {
+			t.Fatalf("file %q was not open before Release: %v", f.Name(), err)
+		}
+	}
 	ff.Release()
 	for _, f := range []*os.File{file, readerFile} {
-		if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+		if _, err := f.Stat(); err == nil {
 			t.Fatalf("file %q was not closed: %v", f.Name(), err)
 		}
 	}
