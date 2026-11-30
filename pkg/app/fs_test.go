@@ -43,6 +43,7 @@ package app
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -50,6 +51,7 @@ import (
 	"math/rand"
 	"os"
 	"path"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -539,6 +541,86 @@ func TestFSCompressSingleThread(t *testing.T) {
 
 	testFSCompress(t, h, "/fs.go")
 	testFSCompress(t, h, "/")
+}
+
+func TestFSCompressFreshFile(t *testing.T) {
+	// Use a fresh directory so this test always exercises compression creation,
+	// even if another test or an earlier run left a cached .hertz.gz file.
+	filePath := filepath.Join(t.TempDir(), "sample.txt")
+	content := bytes.Repeat([]byte("compressible content\n"), 512)
+	if err := os.WriteFile(filePath, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &fsHandler{compressedFileSuffix: consts.FSCompressedFileSuffix}
+	ff, err := h.compressAndOpenFSFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ff.compressed {
+		ff.Release()
+		t.Fatal("expected compressed file")
+	}
+	ff.Release()
+	// Opening the same source again should reuse the compressed file.
+	cached, err := h.compressAndOpenFSFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cached.compressed {
+		cached.Release()
+		t.Fatal("expected cached compressed file")
+	}
+	cached.Release()
+
+	zf, err := os.Open(filePath + consts.FSCompressedFileSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zf.Close()
+	zr, err := gzip.NewReader(zf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	got, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatal("compressed file content differs from source")
+	}
+}
+
+func TestFSFileReleaseBigFile(t *testing.T) {
+	dir := t.TempDir()
+	file, err := os.CreateTemp(dir, "source-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	readerFile, err := os.CreateTemp(dir, "reader-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readerFile.Close()
+
+	ff := &fsFile{
+		f:             file,
+		contentLength: consts.MaxSmallFileSize + 1,
+		bigFiles:      []*bigFileReader{{f: readerFile}},
+	}
+	for _, f := range []*os.File{file, readerFile} {
+		if _, err := f.Stat(); err != nil {
+			t.Fatalf("file %q was not open before Release: %v", f.Name(), err)
+		}
+	}
+	ff.Release()
+	for _, f := range []*os.File{file, readerFile} {
+		if _, err := f.Stat(); err == nil {
+			t.Fatalf("file %q was not closed: %v", f.Name(), err)
+		}
+	}
 }
 
 func testFSCompress(t *testing.T, h HandlerFunc, filePath string) {
