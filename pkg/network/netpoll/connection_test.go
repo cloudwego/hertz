@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	errs "github.com/cloudwego/hertz/pkg/common/errors"
 	"github.com/cloudwego/hertz/pkg/common/test/assert"
 	"github.com/cloudwego/netpoll"
 )
@@ -77,6 +78,11 @@ func TestHandleSpecificError(t *testing.T) {
 	conn := &Conn{}
 	assert.DeepEqual(t, false, conn.HandleSpecificError(nil, ""))
 	assert.DeepEqual(t, true, conn.HandleSpecificError(netpoll.ErrConnClosed, ""))
+}
+
+func TestToHertzErrorReadTimeout(t *testing.T) {
+	conn := &Conn{}
+	assert.DeepEqual(t, errs.ErrTimeout, conn.ToHertzError(netpoll.ErrReadTimeout))
 }
 
 type mockConn struct {

@@ -45,6 +45,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -562,6 +563,16 @@ func TestFSCompressFreshFile(t *testing.T) {
 		t.Fatal("expected compressed file")
 	}
 	ff.Release()
+	// Opening the same source again should reuse the compressed file.
+	cached, err := h.compressAndOpenFSFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cached.compressed {
+		cached.Release()
+		t.Fatal("expected cached compressed file")
+	}
+	cached.Release()
 
 	zf, err := os.Open(filePath + consts.FSCompressedFileSuffix)
 	if err != nil {
@@ -579,6 +590,32 @@ func TestFSCompressFreshFile(t *testing.T) {
 	}
 	if !bytes.Equal(got, content) {
 		t.Fatal("compressed file content differs from source")
+	}
+}
+
+func TestFSFileReleaseBigFile(t *testing.T) {
+	dir := t.TempDir()
+	file, err := os.CreateTemp(dir, "source-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	readerFile, err := os.CreateTemp(dir, "reader-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readerFile.Close()
+
+	ff := &fsFile{
+		f:             file,
+		contentLength: consts.MaxSmallFileSize + 1,
+		bigFiles:      []*bigFileReader{{f: readerFile}},
+	}
+	ff.Release()
+	for _, f := range []*os.File{file, readerFile} {
+		if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("file %q was not closed: %v", f.Name(), err)
+		}
 	}
 }
 
