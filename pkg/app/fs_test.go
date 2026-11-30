@@ -43,6 +43,7 @@ package app
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -50,6 +51,7 @@ import (
 	"math/rand"
 	"os"
 	"path"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -539,6 +541,45 @@ func TestFSCompressSingleThread(t *testing.T) {
 
 	testFSCompress(t, h, "/fs.go")
 	testFSCompress(t, h, "/")
+}
+
+func TestFSCompressFreshFile(t *testing.T) {
+	// Use a fresh directory so this test always exercises compression creation,
+	// even if another test or an earlier run left a cached .hertz.gz file.
+	filePath := filepath.Join(t.TempDir(), "sample.txt")
+	content := bytes.Repeat([]byte("compressible content\n"), 512)
+	if err := os.WriteFile(filePath, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &fsHandler{compressedFileSuffix: consts.FSCompressedFileSuffix}
+	ff, err := h.compressAndOpenFSFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ff.compressed {
+		ff.Release()
+		t.Fatal("expected compressed file")
+	}
+	ff.Release()
+
+	zf, err := os.Open(filePath + consts.FSCompressedFileSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zf.Close()
+	zr, err := gzip.NewReader(zf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	got, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatal("compressed file content differs from source")
+	}
 }
 
 func testFSCompress(t *testing.T, h HandlerFunc, filePath string) {
