@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server/render"
 	errs "github.com/cloudwego/hertz/pkg/common/errors"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/cloudwego/hertz/pkg/common/tracer/stats"
 	"github.com/cloudwego/hertz/pkg/common/tracer/traceinfo"
 	"github.com/cloudwego/hertz/pkg/common/utils"
@@ -60,6 +62,8 @@ var (
 	errUnexpectedEOF   = errs.NewPublic(io.ErrUnexpectedEOF.Error() + " when reading request")
 
 	disabaleRequestContextPool = false
+
+	requestParseErrorLogEnabled, _ = utils.GetBoolFromEnv("HERTZ_LOG_REQUEST_PARSE_ERROR")
 )
 
 type Option struct {
@@ -219,16 +223,19 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 			ctx.Response.Header.DisableNormalizing()
 		}
 
-		// Keep diagnostics request-scoped, including on keep-alive connections.
-		var parseLog *requestParseLog
-		if requestParseErrorLogEnabled {
-			parseLog = &requestParseLog{stage: "header", logIDSource: "header_unavailable"}
-		}
-
+		var parseErrorCtx context.Context
 		// Read Headers
 		if err = req.ReadHeader(&ctx.Request.Header, zr); err == nil {
-			if parseLog != nil {
-				parseLog.capture(&ctx.Request.Header)
+			if requestParseErrorLogEnabled {
+				// Body parsing may reset the request before the LogID middleware runs.
+				var logID string
+				ctx.Request.Header.VisitAll(func(k, v []byte) {
+					if strings.EqualFold(string(k), "X-Tt-Logid") {
+						logID = string(v)
+					}
+				})
+				// K_LOGID is the internal logger's context key; copy the header value.
+				parseErrorCtx = context.WithValue(cc, "K_LOGID", logID)
 			}
 			if s.EnableTrace {
 				// read header finished
@@ -268,7 +275,9 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 			if err == io.EOF {
 				return errUnexpectedEOF
 			}
-			parseLog.write(cc, conn, err)
+			if parseErrorCtx != nil {
+				hlog.SystemLogger().CtxErrorf(parseErrorCtx, "request_parse_failed logid_present=%v", parseErrorCtx.Value("K_LOGID") != "")
+			}
 			writeErrorResponse(zw, ctx, serverName, err)
 			return
 		}
@@ -305,7 +314,9 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 					err = req.ContinueReadBody(&ctx.Request, zr, s.MaxRequestBodySize, !s.DisablePreParseMultipartForm)
 				}
 				if err != nil {
-					parseLog.write(cc, conn, err)
+					if parseErrorCtx != nil {
+						hlog.SystemLogger().CtxErrorf(parseErrorCtx, "request_parse_failed logid_present=%v", parseErrorCtx.Value("K_LOGID") != "")
+					}
 					writeErrorResponse(zw, ctx, serverName, err)
 					return
 				}

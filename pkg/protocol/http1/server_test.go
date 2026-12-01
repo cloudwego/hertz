@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	inStats "github.com/cloudwego/hertz/internal/stats"
 	"github.com/cloudwego/hertz/pkg/app"
 	errs "github.com/cloudwego/hertz/pkg/common/errors"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/cloudwego/hertz/pkg/common/test/assert"
 	"github.com/cloudwego/hertz/pkg/common/test/mock"
 	"github.com/cloudwego/hertz/pkg/common/tracer"
@@ -493,4 +495,59 @@ func TestShouldRecordInTraceError(t *testing.T) {
 
 	assert.True(t, shouldRecordInTraceError(errTimeout))
 	assert.True(t, shouldRecordInTraceError(errors.New("foo error")))
+}
+
+// Capture the context passed to the logger, after body parsing has reset headers.
+type parseErrorLogger struct {
+	hlog.FullLogger
+	logIDs []string
+}
+
+func (l *parseErrorLogger) CtxErrorf(c context.Context, _ string, _ ...interface{}) {
+	l.logIDs = append(l.logIDs, c.Value("K_LOGID").(string))
+}
+
+func TestRequestParseLogID(t *testing.T) {
+	oldLogger, oldEnabled := hlog.SystemLogger(), requestParseErrorLogEnabled
+	logger := &parseErrorLogger{FullLogger: oldLogger}
+	hlog.SetSystemLogger(logger)
+	defer func() { hlog.SetSystemLogger(oldLogger); requestParseErrorLogEnabled = oldEnabled }()
+	for _, tc := range []struct {
+		name, id, expect string
+		stream, disabled bool
+	}{
+		{name: "upstream", id: "ORIGINAL"},
+		{name: "missing"},
+		{name: "stream", id: "STREAM", stream: true},
+		{name: "continue", id: "CONTINUE", expect: "Expect: 100-continue\r\n"},
+		{name: "disabled", id: "DISABLED", disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requestParseErrorLogEnabled, logger.logIDs = !tc.disabled, nil
+			s := NewServer()
+			s.StreamRequestBody, s.IdleTimeout = tc.stream, time.Second
+			handled := 0
+			s.Core = &mockCore{ctxPool: &sync.Pool{New: func() interface{} { return app.NewContext(0) }},
+				isRunning: true, mockHandler: func(context.Context, *app.RequestContext) { handled++ }}
+			body := "--b\r\nBroken MIME header\r\n\r\nhello\r\n--b--\r\n"
+			header := ""
+			if tc.id != "" {
+				header = "X-Tt-Logid: " + tc.id + "\r\n"
+			}
+			// A previous request's ID must not leak into this failed request.
+			raw := "GET /first HTTP/1.1\r\nHost: example.invalid\r\nX-Tt-Logid: PREVIOUS\r\n\r\n"
+			raw += fmt.Sprintf("POST /callback HTTP/1.1\r\nHost: example.invalid\r\n%s%sContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n%s", header, tc.expect, len(body), body)
+			err := s.Serve(context.Background(), mock.NewConn(raw))
+			if err == nil || !strings.Contains(err.Error(), "malformed MIME header") || handled != 1 {
+				t.Fatalf("err=%v handler calls=%d", err, handled)
+			}
+			if tc.disabled {
+				if len(logger.logIDs) != 0 {
+					t.Fatal("diagnostic log emitted while disabled")
+				}
+			} else if len(logger.logIDs) != 1 || logger.logIDs[0] != tc.id {
+				t.Fatalf("logger IDs=%v, want %q", logger.logIDs, tc.id)
+			}
+		})
+	}
 }
