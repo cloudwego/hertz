@@ -22,7 +22,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -231,12 +230,10 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 		if err = req.ReadHeader(&ctx.Request.Header, zr); err == nil {
 			if requestParseErrorLogEnabled {
 				// Body parsing may reset the request before the LogID middleware runs.
-				var logID string
-				ctx.Request.Header.VisitAll(func(k, v []byte) {
-					if strings.EqualFold(string(k), "X-Tt-Logid") {
-						logID = string(v)
-					}
-				})
+				logID := ctx.Request.Header.Get("X-TT-LOGID")
+				if logID == "" {
+					logID = ctx.Request.Header.Get("X-Tt-Logid")
+				}
 				// K_LOGID is the internal logger's context key; copy the header value.
 				parseErrorCtx = context.WithValue(cc, "K_LOGID", logID)
 			}

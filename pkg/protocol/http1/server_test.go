@@ -513,11 +513,12 @@ func TestRequestParseLogID(t *testing.T) {
 	hlog.SetSystemLogger(logger)
 	defer func() { hlog.SetSystemLogger(oldLogger); requestParseErrorLogEnabled = oldEnabled }()
 	for _, tc := range []struct {
-		name, id, expect string
-		stream, disabled bool
+		name, id, expect, extraHeader string
+		stream, disabled              bool
 	}{
 		{name: "upstream", id: "ORIGINAL"},
 		{name: "missing"},
+		{name: "duplicate", id: "FIRST", extraHeader: "X-Tt-Logid: SECOND\r\n"},
 		{name: "stream", id: "STREAM", stream: true},
 		{name: "continue", id: "CONTINUE", expect: "Expect: 100-continue\r\n"},
 		{name: "disabled", id: "DISABLED", disabled: true},
@@ -536,7 +537,7 @@ func TestRequestParseLogID(t *testing.T) {
 			}
 			// A previous request's ID must not leak into this failed request.
 			raw := "GET /first HTTP/1.1\r\nHost: example.invalid\r\nX-Tt-Logid: PREVIOUS\r\n\r\n"
-			raw += fmt.Sprintf("POST /callback HTTP/1.1\r\nHost: example.invalid\r\n%s%sContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n%s", header, tc.expect, len(body), body)
+			raw += fmt.Sprintf("POST /callback HTTP/1.1\r\nHost: example.invalid\r\n%s%sContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n%s", header+tc.extraHeader, tc.expect, len(body), body)
 			err := s.Serve(context.Background(), mock.NewConn(raw))
 			if err == nil || !strings.Contains(err.Error(), "malformed MIME header") || handled != 1 {
 				t.Fatalf("err=%v handler calls=%d", err, handled)
