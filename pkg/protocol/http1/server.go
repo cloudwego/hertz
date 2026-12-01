@@ -219,8 +219,17 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 			ctx.Response.Header.DisableNormalizing()
 		}
 
+		// Keep diagnostics request-scoped, including on keep-alive connections.
+		var parseLog *requestParseLog
+		if requestParseErrorLogEnabled {
+			parseLog = &requestParseLog{stage: "header", logIDSource: "header_unavailable"}
+		}
+
 		// Read Headers
 		if err = req.ReadHeader(&ctx.Request.Header, zr); err == nil {
+			if parseLog != nil {
+				parseLog.capture(&ctx.Request.Header)
+			}
 			if s.EnableTrace {
 				// read header finished
 				if last := eventsToTrigger.pop(); last != nil {
@@ -259,6 +268,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 			if err == io.EOF {
 				return errUnexpectedEOF
 			}
+			parseLog.write(cc, conn, err)
 			writeErrorResponse(zw, ctx, serverName, err)
 			return
 		}
@@ -295,6 +305,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 					err = req.ContinueReadBody(&ctx.Request, zr, s.MaxRequestBodySize, !s.DisablePreParseMultipartForm)
 				}
 				if err != nil {
+					parseLog.write(cc, conn, err)
 					writeErrorResponse(zw, ctx, serverName, err)
 					return
 				}
