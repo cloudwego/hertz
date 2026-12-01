@@ -45,6 +45,9 @@ import (
 )
 
 func init() {
+	if b, err := utils.GetBoolFromEnv("HERTZ_LOG_REQUEST_PARSE_ERROR"); err == nil {
+		requestParseErrorLogEnabled = b
+	}
 	if b, err := utils.GetBoolFromEnv("HERTZ_DISABLE_REQUEST_CONTEXT_POOL"); err == nil {
 		disabaleRequestContextPool = b
 	}
@@ -63,7 +66,7 @@ var (
 
 	disabaleRequestContextPool = false
 
-	requestParseErrorLogEnabled, _ = utils.GetBoolFromEnv("HERTZ_LOG_REQUEST_PARSE_ERROR")
+	requestParseErrorLogEnabled = true
 )
 
 type Option struct {
