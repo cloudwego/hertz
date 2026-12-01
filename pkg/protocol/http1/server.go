@@ -227,9 +227,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 
 		var logID string
 		// Read Headers
-		err = req.ReadHeader(&ctx.Request.Header, zr)
-		headerParsed := err == nil
-		if headerParsed {
+		if err = req.ReadHeader(&ctx.Request.Header, zr); err == nil {
 			if requestParseErrorLogEnabled {
 				// Body parsing may reset the request before the LogID middleware runs.
 				logID = ctx.Request.Header.Get("X-TT-LOGID")
@@ -275,8 +273,8 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 			if err == io.EOF {
 				return errUnexpectedEOF
 			}
-			if requestParseErrorLogEnabled && headerParsed {
-				hlog.SystemLogger().CtxErrorf(context.WithValue(cc, "K_LOGID", logID), "request_parse_failed logid=%s", logID)
+			if requestParseErrorLogEnabled {
+				hlog.SystemLogger().Errorf("request_parse_failed logid=%s", logID)
 			}
 			writeErrorResponse(zw, ctx, serverName, err)
 			return
@@ -315,7 +313,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 				}
 				if err != nil {
 					if requestParseErrorLogEnabled {
-						hlog.SystemLogger().CtxErrorf(context.WithValue(cc, "K_LOGID", logID), "request_parse_failed logid=%s", logID)
+						hlog.SystemLogger().Errorf("request_parse_failed logid=%s", logID)
 					}
 					writeErrorResponse(zw, ctx, serverName, err)
 					return

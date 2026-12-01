@@ -497,14 +497,14 @@ func TestShouldRecordInTraceError(t *testing.T) {
 	assert.True(t, shouldRecordInTraceError(errors.New("foo error")))
 }
 
-// Capture the context passed to the logger, after body parsing has reset headers.
+// Capture the diagnostic message after body parsing has reset the headers.
 type parseErrorLogger struct {
 	hlog.FullLogger
-	logIDs []string
+	messages []string
 }
 
-func (l *parseErrorLogger) CtxErrorf(c context.Context, _ string, _ ...interface{}) {
-	l.logIDs = append(l.logIDs, c.Value("K_LOGID").(string))
+func (l *parseErrorLogger) Errorf(format string, args ...interface{}) {
+	l.messages = append(l.messages, fmt.Sprintf(format, args...))
 }
 
 func TestRequestParseLogID(t *testing.T) {
@@ -524,7 +524,7 @@ func TestRequestParseLogID(t *testing.T) {
 		{name: "disabled", id: "DISABLED", disabled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requestParseErrorLogEnabled, logger.logIDs = !tc.disabled, nil
+			requestParseErrorLogEnabled, logger.messages = !tc.disabled, nil
 			s := NewServer()
 			s.StreamRequestBody, s.IdleTimeout = tc.stream, time.Second
 			handled := 0
@@ -543,11 +543,11 @@ func TestRequestParseLogID(t *testing.T) {
 				t.Fatalf("err=%v handler calls=%d", err, handled)
 			}
 			if tc.disabled {
-				if len(logger.logIDs) != 0 {
+				if len(logger.messages) != 0 {
 					t.Fatal("diagnostic log emitted while disabled")
 				}
-			} else if len(logger.logIDs) != 1 || logger.logIDs[0] != tc.id {
-				t.Fatalf("logger IDs=%v, want %q", logger.logIDs, tc.id)
+			} else if len(logger.messages) != 1 || !strings.HasSuffix(logger.messages[0], "request_parse_failed logid="+tc.id) {
+				t.Fatalf("logger messages=%v, want LogID %q", logger.messages, tc.id)
 			}
 		})
 	}
