@@ -279,7 +279,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 				return errUnexpectedEOF
 			}
 			if parseErrorCtx != nil {
-				hlog.SystemLogger().CtxErrorf(parseErrorCtx, "request_parse_failed logid_present=%v", parseErrorCtx.Value("K_LOGID") != "")
+				hlog.SystemLogger().CtxErrorf(parseErrorCtx, "request_parse_failed logid=%s", parseErrorCtx.Value("K_LOGID"))
 			}
 			writeErrorResponse(zw, ctx, serverName, err)
 			return
@@ -318,7 +318,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 				}
 				if err != nil {
 					if parseErrorCtx != nil {
-						hlog.SystemLogger().CtxErrorf(parseErrorCtx, "request_parse_failed logid_present=%v", parseErrorCtx.Value("K_LOGID") != "")
+						hlog.SystemLogger().CtxErrorf(parseErrorCtx, "request_parse_failed logid=%s", parseErrorCtx.Value("K_LOGID"))
 					}
 					writeErrorResponse(zw, ctx, serverName, err)
 					return
