@@ -116,6 +116,14 @@ func TestUtilsCaseInsensitiveCompare(t *testing.T) {
 	firstStr := []byte("content-type")
 	secondStr := []byte("content0type")
 	assert.DeepEqual(t, false, CaseInsensitiveCompare(firstStr, secondStr))
+
+	// Only ASCII letters fold case; other bytes that differ only in bit 0x20 must not match.
+	assert.DeepEqual(t, false, CaseInsensitiveCompare([]byte("max-age"), []byte("max\rage")))
+	assert.DeepEqual(t, false, CaseInsensitiveCompare([]byte("content-type"), []byte("content\rtype")))
+	assert.DeepEqual(t, false, CaseInsensitiveCompare([]byte("@"), []byte("`")))
+	assert.DeepEqual(t, false, CaseInsensitiveCompare([]byte("["), []byte("{")))
+	assert.DeepEqual(t, false, CaseInsensitiveCompare([]byte("\xc4"), []byte("\xe4")))
+	assert.DeepEqual(t, true, CaseInsensitiveCompare([]byte("SameSite"), []byte("samesite")))
 }
 
 // NormalizeHeaderKey can upper the first letter and lower the other letter in
