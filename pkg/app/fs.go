@@ -904,7 +904,7 @@ func (h *fsHandler) handleRequest(c context.Context, ctx *RequestContext) {
 	contentLength := ff.contentLength
 	if h.acceptByteRange {
 		hdr.SetCanonical(bytestr.StrAcceptRanges, bytestr.StrBytes)
-		if len(byteRange) > 0 {
+		if len(byteRange) > 0 && contentLength > 0 {
 			startPos, endPos, err := ParseByteRange(byteRange, contentLength)
 			if err != nil {
 				r.(io.Closer).Close()
@@ -1095,6 +1095,10 @@ func fsModTime(t time.Time) time.Time {
 //
 // It follows https://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html#sec14.35 .
 func ParseByteRange(byteRange []byte, contentLength int) (startPos, endPos int, err error) {
+	if contentLength <= 0 {
+		return 0, 0, fmt.Errorf("byte range %q cannot be satisfied for content length %d", byteRange, contentLength)
+	}
+
 	b := byteRange
 	if !bytes.HasPrefix(b, bytestr.StrBytes) {
 		return 0, 0, fmt.Errorf("unsupported range units: %q. Expecting %q", byteRange, bytestr.StrBytes)
@@ -1115,6 +1119,9 @@ func ParseByteRange(byteRange []byte, contentLength int) (startPos, endPos int, 
 		v, err := bytesconv.ParseUint(b[n+1:])
 		if err != nil {
 			return 0, 0, err
+		}
+		if v == 0 {
+			return 0, 0, fmt.Errorf("the suffix length of byte range must be positive. byte range %q", byteRange)
 		}
 		startPos := contentLength - v
 		if startPos < 0 {
