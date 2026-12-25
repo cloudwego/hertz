@@ -369,6 +369,70 @@ func TestFSByteRangeSingleThread(t *testing.T) {
 	testFSByteRange(t, h, "/fs.go")
 }
 
+func TestFSByteRangeEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	const root = "testdata"
+	fs := &FS{
+		Root:            root,
+		AcceptByteRange: true,
+	}
+	handlers := []struct {
+		name string
+		h    HandlerFunc
+	}{
+		{"FS", fs.NewRequestHandler()},
+		{"ServeFile", func(_ context.Context, ctx *RequestContext) {
+			ServeFile(ctx, path.Join(root, string(ctx.Path())))
+		}},
+	}
+	tests := []struct {
+		name         string
+		file         string
+		byteRange    string
+		statusCode   int
+		body         string
+		contentRange string
+	}{
+		{"empty_no_range", "empty.txt", "", consts.StatusOK, "", ""},
+		{"empty_suffix_one", "empty.txt", "bytes=-1", consts.StatusOK, "", ""},
+		{"empty_suffix_five", "empty.txt", "bytes=-5", consts.StatusOK, "", ""},
+		{"empty_suffix_zero", "empty.txt", "bytes=-0", consts.StatusOK, "", ""},
+		{"empty_open_range", "empty.txt", "bytes=0-", consts.StatusOK, "", ""},
+		{"empty_closed_range", "empty.txt", "bytes=0-0", consts.StatusOK, "", ""},
+		{"suffix_one", "hello.txt", "bytes=-1", consts.StatusPartialContent, "o", "bytes 4-4/5"},
+		{"suffix_exact_size", "hello.txt", "bytes=-5", consts.StatusPartialContent, "hello", "bytes 0-4/5"},
+		{"suffix_larger_than_file", "hello.txt", "bytes=-10", consts.StatusPartialContent, "hello", "bytes 0-4/5"},
+		{"suffix_zero", "hello.txt", "bytes=-0", consts.StatusRequestedRangeNotSatisfiable, "Range Not Satisfiable", ""},
+	}
+	for _, handler := range handlers {
+		for _, tt := range tests {
+			t.Run(handler.name+"/"+tt.name, func(t *testing.T) {
+				var ctx RequestContext
+				defer ctx.Response.Reset()
+				ctx.Request.SetRequestURI("/" + tt.file)
+				ctx.Request.Header.SetMethod(consts.MethodGet)
+				if tt.byteRange != "" {
+					ctx.Request.Header.Set(consts.HeaderRange, tt.byteRange)
+				}
+
+				handler.h(context.Background(), &ctx)
+
+				var r protocol.Response
+				s := resp.GetHTTP1Response(&ctx.Response).String()
+				if err := resp.Read(&r, mock.NewZeroCopyReader(s)); err != nil {
+					t.Fatalf("cannot read response: %s", err)
+				}
+				assert.DeepEqual(t, tt.statusCode, r.StatusCode())
+				if tt.statusCode != consts.StatusRequestedRangeNotSatisfiable {
+					assert.DeepEqual(t, tt.contentRange, string(r.Header.Peek(consts.HeaderContentRange)))
+				}
+				assert.DeepEqual(t, tt.body, string(r.Body()))
+			})
+		}
+	}
+}
+
 func testFSByteRange(t *testing.T, h HandlerFunc, filePath string) {
 	var ctx RequestContext
 	req := &protocol.Request{}
@@ -487,6 +551,23 @@ func TestParseByteRangeError(t *testing.T) {
 
 	// startPos exceeding endPos
 	testParseByteRangeError(t, "bytes=123-34", 1234)
+}
+
+func TestParseByteRangeInvalidBounds(t *testing.T) {
+	t.Parallel()
+
+	for _, contentLength := range []int{0, -1} {
+		for _, byteRange := range []string{"bytes=-1", "bytes=-5", "bytes=-0", "bytes=0-", "bytes=0-0"} {
+			t.Run(fmt.Sprintf("length=%d/%s", contentLength, byteRange), func(t *testing.T) {
+				testParseByteRangeError(t, byteRange, contentLength)
+			})
+		}
+	}
+	for _, contentLength := range []int{1, 5} {
+		t.Run(fmt.Sprintf("length=%d/bytes=-0", contentLength), func(t *testing.T) {
+			testParseByteRangeError(t, "bytes=-0", contentLength)
+		})
+	}
 }
 
 func testParseByteRangeError(t *testing.T, v string, contentLength int) {
