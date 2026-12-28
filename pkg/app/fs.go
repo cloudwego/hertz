@@ -910,6 +910,9 @@ func (h *fsHandler) handleRequest(c context.Context, ctx *RequestContext) {
 				r.(io.Closer).Close()
 				hlog.SystemLogger().Errorf("Cannot parse byte range %q for path=%q,error=%s", byteRange, path, err)
 				ctx.AbortWithMsg("Range Not Satisfiable", consts.StatusRequestedRangeNotSatisfiable)
+				if contentLength >= 0 {
+					hdr.Set(consts.HeaderContentRange, fmt.Sprintf("bytes */%d", contentLength))
+				}
 				return
 			}
 
@@ -1116,6 +1119,12 @@ func ParseByteRange(byteRange []byte, contentLength int) (startPos, endPos int, 
 		if err != nil {
 			return 0, 0, err
 		}
+		if contentLength <= 0 {
+			return 0, 0, fmt.Errorf("byte range %q cannot be satisfied for content length %d", byteRange, contentLength)
+		}
+		if v == 0 {
+			return 0, 0, fmt.Errorf("the suffix length of byte range must be positive. byte range %q", byteRange)
+		}
 		startPos := contentLength - v
 		if startPos < 0 {
 			startPos = 0
@@ -1125,6 +1134,9 @@ func ParseByteRange(byteRange []byte, contentLength int) (startPos, endPos int, 
 
 	if startPos, err = bytesconv.ParseUint(b[:n]); err != nil {
 		return 0, 0, err
+	}
+	if contentLength <= 0 {
+		return 0, 0, fmt.Errorf("byte range %q cannot be satisfied for content length %d", byteRange, contentLength)
 	}
 	if startPos >= contentLength {
 		return 0, 0, fmt.Errorf("the start position of byte range cannot exceed %d. byte range %q", contentLength-1, byteRange)
