@@ -327,6 +327,18 @@ func TestRouteRedirectFixedPath(t *testing.T) {
 	assert.DeepEqual(t, consts.StatusTemporaryRedirect, w.Code)
 }
 
+func TestRouteRedirectFixedPathKeepsQuery(t *testing.T) {
+	router := NewEngine(config.NewOptions(nil))
+	router.options.RedirectFixedPath = true
+	router.options.RedirectTrailingSlash = false
+
+	router.GET("/path", func(c context.Context, ctx *app.RequestContext) {})
+
+	w := performRequest(router, consts.MethodGet, "/PATH?a=1&b=2")
+	assert.DeepEqual(t, "/path?a=1&b=2", w.Header().Get("Location"))
+	assert.DeepEqual(t, consts.StatusMovedPermanently, w.Code)
+}
+
 // TestContextParamsGet tests that a parameter can be parsed from the URL.
 func TestRouteParamsByName(t *testing.T) {
 	name := ""

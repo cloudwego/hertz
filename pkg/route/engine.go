@@ -892,7 +892,11 @@ func redirectRequest(c *app.RequestContext) {
 func redirectFixedPath(c *app.RequestContext, root *node, trailingSlash bool) bool {
 	rPath := bytesconv.B2s(c.Request.URI().Path())
 	if fixedPath, ok := root.findCaseInsensitivePath(utils.CleanPath(rPath), trailingSlash); ok {
-		c.Request.SetRequestURI(bytesconv.B2s(fixedPath))
+		uri := string(fixedPath)
+		if query := c.Request.URI().QueryString(); len(query) > 0 {
+			uri = uri + "?" + string(query)
+		}
+		c.Request.SetRequestURI(uri)
 		redirectRequest(c)
 		return true
 	}
