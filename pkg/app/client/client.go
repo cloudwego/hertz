@@ -456,6 +456,9 @@ func (c *Client) DoRedirects(ctx context.Context, req *protocol.Request, resp *p
 // and AcquireResponse in performance-critical code.
 func (c *Client) Do(ctx context.Context, req *protocol.Request, resp *protocol.Response) error {
 	if c.mws == nil {
+		if c.lastMiddleware != nil {
+			return c.lastMiddleware(c.do)(ctx, req, resp)
+		}
 		return c.do(ctx, req, resp)
 	}
 	if c.lastMiddleware != nil {

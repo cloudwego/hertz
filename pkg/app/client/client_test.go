@@ -2093,6 +2093,28 @@ func TestClientLastMiddleware(t *testing.T) {
 	assert.Nil(t, last)
 }
 
+func TestClientLastMiddlewareWithoutRegularMiddleware(t *testing.T) {
+	c, err := NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("request stopped by last middleware")
+	err = c.UseAsLast(func(_ Endpoint) Endpoint {
+		return func(_ context.Context, _ *protocol.Request, _ *protocol.Response) error {
+			return wantErr
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var req protocol.Request
+	req.SetRequestURI("ftp://example.com")
+	if err := c.Do(context.Background(), &req, nil); !errors.Is(err, wantErr) {
+		t.Fatalf("Do returned %v, want %v", err, wantErr)
+	}
+}
+
 func TestClientReadResponseBodyStreamWithDoubleRequest(t *testing.T) {
 	part1 := ""
 	for i := 0; i < 8192; i++ {
