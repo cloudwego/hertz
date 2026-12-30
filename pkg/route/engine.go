@@ -456,7 +456,7 @@ func (engine *Engine) onData(c context.Context, conn interface{}) (err error) {
 
 func logError(conn network.Conn, err error) {
 	// Quiet close the connection
-	if errors.Is(err, errs.ErrShortConnection) || errors.Is(err, errs.ErrIdleTimeout) {
+	if errors.Is(err, errs.ErrShortConnection) || errors.Is(err, errs.ErrIdleTimeout) || errors.Is(err, errs.ErrNothingRead) {
 		return
 	}
 
@@ -504,13 +504,16 @@ func (engine *Engine) GetServerName() []byte {
 }
 
 func (engine *Engine) Serve(c context.Context, conn network.Conn) (err error) {
+	var keepConn bool
 	defer func() {
 		if err != nil {
 			logError(conn, err)
 		}
-		// always close conn before Serve returns,
-		// some implementations (e.g., netpoll) may reuse conn if not closed
-		_ = conn.Close()
+		if !keepConn {
+			// always close conn before Serve returns unless HTTP/1 handed a live
+			// keep-alive connection back to the network layer (IdleTimeout == 0).
+			_ = conn.Close()
+		}
 	}()
 
 	// H2C path
@@ -544,7 +547,13 @@ func (engine *Engine) Serve(c context.Context, conn network.Conn) (err error) {
 	}
 
 	// HTTP1 path
-	err = engine.protocolServers[suite.HTTP1].Serve(c, conn)
+	http1Server := engine.protocolServers[suite.HTTP1]
+	err = http1Server.Serve(c, conn)
+	if err == nil && engine.options.IdleTimeout == 0 && engine.GetTransporterName() == "netpoll" {
+		if _, ok := http1Server.(*http1.Server); ok {
+			keepConn = true
+		}
+	}
 
 	return
 }

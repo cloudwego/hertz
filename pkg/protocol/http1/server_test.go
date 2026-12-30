@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -549,9 +550,28 @@ func TestShouldRecordInTraceError(t *testing.T) {
 	assert.False(t, shouldRecordInTraceError(errHijacked))
 	assert.False(t, shouldRecordInTraceError(errIdleTimeout))
 	assert.False(t, shouldRecordInTraceError(errShortConnection))
+	assert.False(t, shouldRecordInTraceError(errs.ErrNothingRead))
 
 	assert.True(t, shouldRecordInTraceError(errTimeout))
 	assert.True(t, shouldRecordInTraceError(errors.New("foo error")))
+}
+
+type mockEOFConn struct {
+	network.Conn
+}
+
+func (mockEOFConn) Peek(int) ([]byte, error) { return nil, io.EOF }
+func (mockEOFConn) Len() int                 { return 0 }
+func (mockEOFConn) Release() error           { return nil }
+
+func TestServerServeNothingReadReturnsErrNothingRead(t *testing.T) {
+	s := NewServer()
+	s.Core = &mockCore{
+		ctxPool:   &sync.Pool{New: func() interface{} { return &app.RequestContext{} }},
+		isRunning: true,
+	}
+	err := s.Serve(context.Background(), mockEOFConn{Conn: mock.NewConn("")})
+	assert.True(t, errors.Is(err, errs.ErrNothingRead))
 }
 
 func TestServerMaxHeaderBytes(t *testing.T) {

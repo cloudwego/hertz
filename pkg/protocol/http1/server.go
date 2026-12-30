@@ -256,7 +256,7 @@ func (s Server) Serve(c context.Context, conn network.Conn) (err error) {
 
 		if err != nil {
 			if errors.Is(err, errs.ErrNothingRead) {
-				return nil
+				return err
 			}
 
 			if err == io.EOF {
@@ -527,6 +527,10 @@ func shouldRecordInTraceError(err error) bool {
 	}
 
 	if errors.Is(err, errs.ErrShortConnection) {
+		return false
+	}
+
+	if errors.Is(err, errs.ErrNothingRead) {
 		return false
 	}
 
