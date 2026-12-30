@@ -160,6 +160,24 @@ func TestWriter_Write(t *testing.T) {
 			expected: "",
 		},
 		{
+			name: "Explicit empty data",
+			event: func() *Event {
+				e := NewEvent()
+				e.SetDataString("")
+				return e
+			}(),
+			expected: "data: \n\n",
+		},
+		{
+			name: "Leading and trailing empty data lines",
+			event: func() *Event {
+				e := NewEvent()
+				e.SetDataString("\nupdate\r\n")
+				return e
+			}(),
+			expected: "data: \ndata: update\ndata: \n\n",
+		},
+		{
 			name: "Flush error",
 			event: func() *Event {
 				e := NewEvent()

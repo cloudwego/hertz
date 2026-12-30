@@ -191,8 +191,7 @@ func (r *Reader) Read(e *Event) error {
 		case "event":
 			e.SetEvent(sseEventType(v))
 		case "data":
-			if len(e.Data) > 0 {
-				// If we already have data, append a newline before the new data
+			if e.IsSetData() {
 				e.Data = append(e.Data, '\n')
 			}
 			e.AppendData(v)

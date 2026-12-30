@@ -141,6 +141,24 @@ func TestReader_ReadEvent(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:  "Event with leading and trailing empty data lines",
+			input: "data:\ndata: update\ndata:\n\n",
+			expected: func() *Event {
+				e := NewEvent()
+				e.SetDataString("\nupdate\n")
+				return e
+			}(),
+		},
+		{
+			name:  "Event with only empty data lines",
+			input: "data:\ndata:\n\n",
+			expected: func() *Event {
+				e := NewEvent()
+				e.SetDataString("\n")
+				return e
+			}(),
+		},
+		{
 			name:  "Event with comments",
 			input: ": this is a comment\nid: 123\n: another comment\nevent: update\ndata: test data\n\n",
 			expected: func() *Event {
