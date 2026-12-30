@@ -138,14 +138,16 @@ func (w *Writer) Write(e *Event) error {
 	}
 
 	if e.IsSetData() {
-		data := e.Data
-		// replace EOLs with multiple "data: " lines
-		for len(data) > 0 {
-			i, b, _ := scanEOL(data, true)
+		// Emit each line, including the empty line following a trailing EOL.
+		for data := e.Data; ; {
+			n, line, _ := scanEOL(data, true)
 			buf = append(buf, "data: "...)
-			buf = append(buf, b...)
+			buf = append(buf, line...)
 			buf = append(buf, '\n')
-			data = data[i:]
+			if len(line) == len(data) {
+				break
+			}
+			data = data[n:]
 		}
 	}
 	p.B = append(buf, '\n') // end of event
