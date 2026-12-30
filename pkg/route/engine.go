@@ -817,15 +817,26 @@ func (engine *Engine) ServeHTTP(c context.Context, ctx *app.RequestContext) {
 	}
 
 	if engine.options.HandleMethodNotAllowed {
-		for _, tree := range engine.trees {
+		var allowedMethods []string
+		methodParams := paramsPointer
+		for _, tree := range t {
 			if tree.method == httpMethod {
 				continue
 			}
-			if value := tree.find(rPath, paramsPointer, unescape); value.handlers != nil {
-				ctx.SetHandlers(engine.allNoMethod)
-				serveError(c, ctx, consts.StatusMethodNotAllowed, default405Body)
-				return
+			if len(allowedMethods) > 0 && methodParams == paramsPointer {
+				// Preserve the first match's parameters for the NoMethod handlers.
+				scratch := make(param.Params, 0, maxParams)
+				methodParams = &scratch
 			}
+			if value := tree.find(rPath, methodParams, unescape); value.handlers != nil {
+				allowedMethods = append(allowedMethods, tree.method)
+			}
+		}
+		if len(allowedMethods) > 0 {
+			ctx.Response.Header.Set(consts.HeaderAllow, strings.Join(allowedMethods, ", "))
+			ctx.SetHandlers(engine.allNoMethod)
+			serveError(c, ctx, consts.StatusMethodNotAllowed, default405Body)
+			return
 		}
 	}
 	ctx.SetHandlers(engine.allNoRoute)

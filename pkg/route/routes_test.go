@@ -499,6 +499,43 @@ func TestRouteNotAllowedEnabled2(t *testing.T) {
 	assert.DeepEqual(t, consts.StatusMethodNotAllowed, w.Code)
 }
 
+func TestRouteNotAllowedAllowHeader(t *testing.T) {
+	router := NewEngine(config.NewOptions(nil))
+	router.options.HandleMethodNotAllowed = true
+
+	handler := func(_ context.Context, ctx *app.RequestContext) {
+		ctx.SetStatusCode(consts.StatusOK)
+	}
+	router.GET("/tickets/:id", handler)
+	router.PUT("/tickets/other/path", handler)
+	router.POST("/tickets/:otherID", handler)
+	router.DELETE("/tickets/:unused/notes", handler)
+	router.PATCH("/archive/:id", handler)
+	router.NoMethod(func(_ context.Context, ctx *app.RequestContext) {
+		if got := ctx.Param("id"); got != "42" {
+			t.Errorf("NoMethod route parameter id = %q, want 42", got)
+		}
+		if got := ctx.Response.Header.Get(consts.HeaderAllow); got != "GET, POST" {
+			t.Errorf("NoMethod Allow = %q, want GET, POST", got)
+		}
+	})
+
+	for _, tt := range []struct {
+		method, path, wantAllow string
+		wantStatus              int
+	}{
+		{consts.MethodPut, "/tickets/42", "GET, POST", consts.StatusMethodNotAllowed},
+		{consts.MethodGet, "/tickets/42", "", consts.StatusOK},
+		{consts.MethodPut, "/missing", "", consts.StatusNotFound},
+	} {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			w := performRequest(router, tt.method, tt.path)
+			assert.DeepEqual(t, tt.wantStatus, w.Code)
+			assert.DeepEqual(t, tt.wantAllow, w.Result().Header.Get(consts.HeaderAllow))
+		})
+	}
+}
+
 func TestRouteNotAllowedDisabled(t *testing.T) {
 	router := NewEngine(config.NewOptions(nil))
 	router.options.HandleMethodNotAllowed = false
