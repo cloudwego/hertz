@@ -17,6 +17,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -1253,4 +1254,109 @@ func TestServerReturns413And431OnSizeLimits(t *testing.T) {
 
 	// Should return 413
 	assert.DeepEqual(t, resp2.StatusCode, 413)
+}
+
+func TestWithIdleTimeoutZeroKeepAlive(t *testing.T) {
+	ln := testutils.NewTestListener(t)
+	defer ln.Close()
+
+	h := New(
+		WithListener(ln),
+		WithIdleTimeout(0),
+		WithExitWaitTime(3*time.Second),
+	)
+	h.GET("/ping", func(_ context.Context, c *app.RequestContext) {
+		c.String(consts.StatusOK, "pong")
+	})
+	go h.Spin()
+	waitEngineRunning(h)
+
+	addr := ln.Addr().String()
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	assert.Nil(t, err)
+	defer conn.Close()
+
+	br := bufio.NewReader(conn)
+	keepAliveReq := "GET /ping HTTP/1.1\r\nHost: " + addr + "\r\n\r\n"
+
+	// Request 1: HTTP/1.1 keep-alive response must not carry Connection: close.
+	_, err = conn.Write([]byte(keepAliveReq))
+	assert.Nil(t, err)
+	r1, err := http.ReadResponse(br, nil)
+	assert.Nil(t, err)
+	b1, err := io.ReadAll(r1.Body)
+	assert.Nil(t, err)
+	_ = r1.Body.Close()
+	assert.DeepEqual(t, consts.StatusOK, r1.StatusCode)
+	assert.False(t, r1.Close)
+	assert.DeepEqual(t, "pong", string(b1))
+
+	// Allow any server-side post-request return path to finish before reusing the connection.
+	time.Sleep(20 * time.Millisecond)
+
+	// Request 2 on the same TCP connection must succeed.
+	_, err = conn.Write([]byte(keepAliveReq))
+	assert.Nil(t, err)
+	r2, err := http.ReadResponse(br, nil)
+	assert.Nil(t, err)
+	b2, err := io.ReadAll(r2.Body)
+	assert.Nil(t, err)
+	_ = r2.Body.Close()
+	assert.DeepEqual(t, consts.StatusOK, r2.StatusCode)
+	assert.False(t, r2.Close)
+	assert.DeepEqual(t, "pong", string(b2))
+
+	// Request 3 with Connection: close must close the connection cleanly.
+	closeReq := "GET /ping HTTP/1.1\r\nHost: " + addr + "\r\nConnection: close\r\n\r\n"
+	_, err = conn.Write([]byte(closeReq))
+	assert.Nil(t, err)
+	r3, err := http.ReadResponse(br, nil)
+	assert.Nil(t, err)
+	_, err = io.ReadAll(r3.Body)
+	assert.Nil(t, err)
+	_ = r3.Body.Close()
+	assert.DeepEqual(t, consts.StatusOK, r3.StatusCode)
+	assert.True(t, r3.Close)
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	_, err = br.ReadByte()
+	assert.True(t, errors.Is(err, io.EOF))
+
+	// Malformed HTTP request must still be rejected and closed timely (#1376).
+	badConn, err := net.DialTimeout("tcp", addr, time.Second)
+	assert.Nil(t, err)
+	defer badConn.Close()
+	_, err = badConn.Write([]byte("INVALID\r\n\r\n"))
+	assert.Nil(t, err)
+	badBR := bufio.NewReader(badConn)
+	_ = badConn.SetReadDeadline(time.Now().Add(time.Second))
+	badResp, err := http.ReadResponse(badBR, nil)
+	assert.Nil(t, err)
+	_, _ = io.ReadAll(badResp.Body)
+	_ = badResp.Body.Close()
+	assert.DeepEqual(t, consts.StatusBadRequest, badResp.StatusCode)
+	_, err = badBR.ReadByte()
+	assert.True(t, errors.Is(err, io.EOF))
+
+	// An idle keep-alive connection on netpoll with IdleTimeout=0 must not block graceful shutdown.
+	idleConn, err := net.DialTimeout("tcp", addr, time.Second)
+	assert.Nil(t, err)
+	defer idleConn.Close()
+	_, err = idleConn.Write([]byte(keepAliveReq))
+	assert.Nil(t, err)
+	idleResp, err := http.ReadResponse(bufio.NewReader(idleConn), nil)
+	assert.Nil(t, err)
+	_, _ = io.ReadAll(idleResp.Body)
+	_ = idleResp.Body.Close()
+	assert.DeepEqual(t, consts.StatusOK, idleResp.StatusCode)
+
+	if h.GetTransporterName() != "netpoll" {
+		_ = idleConn.Close()
+	}
+	shutdownStart := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	assert.Nil(t, h.Shutdown(ctx))
+	if h.GetTransporterName() == "netpoll" {
+		assert.True(t, time.Since(shutdownStart) < time.Second)
+	}
 }
