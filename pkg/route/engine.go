@@ -547,9 +547,12 @@ func (engine *Engine) Serve(c context.Context, conn network.Conn) (err error) {
 	}
 
 	// HTTP1 path
-	err = engine.protocolServers[suite.HTTP1].Serve(c, conn)
-	if err == nil && engine.options.IdleTimeout == 0 && engine.GetTransporterName() != "standard" {
-		keepConn = true
+	http1Server := engine.protocolServers[suite.HTTP1]
+	err = http1Server.Serve(c, conn)
+	if err == nil && engine.options.IdleTimeout == 0 && engine.GetTransporterName() == "netpoll" {
+		if _, ok := http1Server.(*http1.Server); ok {
+			keepConn = true
+		}
 	}
 
 	return

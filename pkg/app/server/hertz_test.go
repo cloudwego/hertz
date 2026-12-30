@@ -51,6 +51,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/cloudwego/hertz/pkg/protocol/http1/req"
 	"github.com/cloudwego/hertz/pkg/protocol/http1/resp"
+	"github.com/cloudwego/hertz/pkg/protocol/suite"
 )
 
 type routeEngine interface {
@@ -1359,4 +1360,112 @@ func TestWithIdleTimeoutZeroKeepAlive(t *testing.T) {
 	if h.GetTransporterName() == "netpoll" {
 		assert.True(t, time.Since(shutdownStart) < time.Second)
 	}
+}
+
+type wrappedStandardTransporter struct {
+	network.Transporter
+}
+
+type customCloseHTTP1Factory struct{}
+
+func (customCloseHTTP1Factory) New(core suite.Core) (protocol.Server, error) {
+	return customCloseHTTP1Server{}, nil
+}
+
+type customCloseHTTP1Server struct{}
+
+func (customCloseHTTP1Server) Serve(_ context.Context, conn network.Conn) error {
+	var h protocol.RequestHeader
+	if err := req.ReadHeader(&h, conn); err != nil {
+		return err
+	}
+	_, err := conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+	if err != nil {
+		return err
+	}
+	return conn.Flush()
+}
+
+func TestWithIdleTimeoutZeroExtensionsCloseConn(t *testing.T) {
+	t.Run("wrapped_standard_transporter", func(t *testing.T) {
+		ln := testutils.NewTestListener(t)
+		defer ln.Close()
+
+		h := New(
+			WithListener(ln),
+			WithIdleTimeout(0),
+			WithTransport(func(opt *config.Options) network.Transporter {
+				return &wrappedStandardTransporter{standard.NewTransporter(opt)}
+			}),
+		)
+		h.GET("/ping", func(_ context.Context, c *app.RequestContext) {
+			c.String(consts.StatusOK, "ok")
+		})
+		go h.Spin()
+		waitEngineRunning(h)
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = h.Shutdown(ctx)
+		}()
+
+		addr := ln.Addr().String()
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		assert.Nil(t, err)
+		defer conn.Close()
+
+		br := bufio.NewReader(conn)
+		_, err = conn.Write([]byte("GET /ping HTTP/1.1\r\nHost: " + addr + "\r\n\r\n"))
+		assert.Nil(t, err)
+		r, err := http.ReadResponse(br, nil)
+		assert.Nil(t, err)
+		body, err := io.ReadAll(r.Body)
+		assert.Nil(t, err)
+		_ = r.Body.Close()
+		assert.DeepEqual(t, consts.StatusOK, r.StatusCode)
+		assert.DeepEqual(t, "ok", string(body))
+
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		_, err = br.ReadByte()
+		assert.True(t, errors.Is(err, io.EOF))
+	})
+
+	t.Run("custom_http1_protocol_server", func(t *testing.T) {
+		ln := testutils.NewTestListener(t)
+		defer ln.Close()
+
+		h := New(
+			WithListener(ln),
+			WithIdleTimeout(0),
+		)
+		h.AddProtocol(suite.HTTP1, customCloseHTTP1Factory{})
+		go h.Spin()
+		waitEngineRunning(h)
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = h.Shutdown(ctx)
+		}()
+
+		addr := ln.Addr().String()
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		assert.Nil(t, err)
+		defer conn.Close()
+
+		br := bufio.NewReader(conn)
+		_, err = conn.Write([]byte("GET /ping HTTP/1.1\r\nHost: " + addr + "\r\n\r\n"))
+		assert.Nil(t, err)
+		r, err := http.ReadResponse(br, nil)
+		assert.Nil(t, err)
+		body, err := io.ReadAll(r.Body)
+		assert.Nil(t, err)
+		_ = r.Body.Close()
+		assert.DeepEqual(t, consts.StatusOK, r.StatusCode)
+		assert.True(t, r.Close)
+		assert.DeepEqual(t, "ok", string(body))
+
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		_, err = br.ReadByte()
+		assert.True(t, errors.Is(err, io.EOF))
+	})
 }
