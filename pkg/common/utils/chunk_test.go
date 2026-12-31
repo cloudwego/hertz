@@ -97,3 +97,20 @@ func TestChunkReadFalseCRLF(t *testing.T) {
 	err := SkipCRLF(zr)
 	assert.DeepEqual(t, errBrokenChunk, err)
 }
+
+func TestChunkParseChunkSizeWithExtension(t *testing.T) {
+	// RFC 9112 Section 7.1: chunk = chunk-size [ chunk-ext ] CRLF, and a
+	// recipient must ignore unrecognized chunk extensions.
+	for body, want := range map[string]int{
+		"a; ext=value\r\n":        10,
+		"a;ext\r\n":               10,
+		"a ; ext=value; x=y\r\n":  10,
+		"0; done=true\r\n":        0,
+		"a; ext=\"quoted;v\"\r\n": 10,
+	} {
+		zr := mock.NewZeroCopyReader(body)
+		chunkSize, err := ParseChunkSize(zr)
+		assert.DeepEqual(t, nil, err)
+		assert.DeepEqual(t, want, chunkSize)
+	}
+}
