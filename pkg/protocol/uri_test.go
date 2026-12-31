@@ -127,6 +127,93 @@ func TestURI_QueryString(t *testing.T) {
 	assert.DeepEqual(t, expectQueryString2, queryString2)
 }
 
+func TestURIQueryCacheMutations(t *testing.T) {
+	tests := []struct {
+		name       string
+		rawURI     string
+		mutate     func(*URI)
+		query      string
+		requestURI string
+	}{
+		{
+			name:   "delete last argument",
+			rawURI: "/items?tag=go",
+			mutate: func(u *URI) {
+				u.QueryArgs().Del("tag")
+			},
+			query:      "",
+			requestURI: "/items",
+		},
+		{
+			name:   "clear parsed arguments",
+			rawURI: "/items?tag=go&page=1",
+			mutate: func(u *URI) {
+				u.QueryArgs().Reset()
+			},
+			query:      "",
+			requestURI: "/items",
+		},
+		{
+			name:   "replace parsed argument",
+			rawURI: "/items?tag=go",
+			mutate: func(u *URI) {
+				u.QueryArgs().Set("tag", "hertz")
+			},
+			query:      "tag=hertz",
+			requestURI: "/items?tag=hertz",
+		},
+		{
+			name:   "set query string after parsing",
+			rawURI: "/items?page=1",
+			mutate: func(u *URI) {
+				u.QueryArgs().Peek("page")
+				u.SetQueryString("page=2")
+			},
+			query:      "page=2",
+			requestURI: "/items?page=2",
+		},
+		{
+			name:   "set query bytes after parsing",
+			rawURI: "/items?page=1",
+			mutate: func(u *URI) {
+				u.QueryArgs().Peek("page")
+				u.SetQueryStringBytes([]byte("page=3"))
+			},
+			query:      "page=3",
+			requestURI: "/items?page=3",
+		},
+		{
+			name:       "unparsed query keeps encoding",
+			rawURI:     "/items?q=hello%20world",
+			query:      "q=hello%20world",
+			requestURI: "/items?q=hello%20world",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var u URI
+			u.Parse([]byte("example.test"), []byte(tt.rawURI))
+			if tt.mutate != nil {
+				tt.mutate(&u)
+			}
+			assert.DeepEqual(t, tt.query, string(u.QueryString()))
+			assert.DeepEqual(t, tt.requestURI, string(u.RequestURI()))
+
+			var copied URI
+			copied.Parse([]byte("example.test"), []byte("/previous?cached=value"))
+			copied.QueryArgs()
+			u.CopyTo(&copied)
+			assert.DeepEqual(t, tt.query, string(copied.QueryString()))
+			assert.DeepEqual(t, tt.requestURI, string(copied.RequestURI()))
+
+			u.Reset()
+			assert.DeepEqual(t, "", string(u.QueryString()))
+			assert.DeepEqual(t, "/", string(u.RequestURI()))
+		})
+	}
+}
+
 func TestURI_Path(t *testing.T) {
 	u := AcquireURI()
 	defer ReleaseURI(u)

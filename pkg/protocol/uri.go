@@ -196,6 +196,9 @@ func (u *URI) SetPasswordBytes(password []byte) {
 //
 // The returned value is valid until the next URI method call.
 func (u *URI) QueryString() []byte {
+	if u.parsedQueryArgs {
+		return u.queryArgs.QueryString()
+	}
 	return u.queryString
 }
 
@@ -676,9 +679,11 @@ func (u *URI) RequestURI() []byte {
 	} else {
 		dst = bytesconv.AppendQuotedPath(u.requestURI[:0], u.Path())
 	}
-	if u.queryArgs.Len() > 0 {
-		dst = append(dst, '?')
-		dst = u.queryArgs.AppendBytes(dst)
+	if u.parsedQueryArgs {
+		if u.queryArgs.Len() > 0 {
+			dst = append(dst, '?')
+			dst = u.queryArgs.AppendBytes(dst)
+		}
 	} else if len(u.queryString) > 0 {
 		dst = append(dst, '?')
 		dst = append(dst, u.queryString...)
