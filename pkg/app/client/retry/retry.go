@@ -80,6 +80,10 @@ func BackOffDelayPolicy(attempts uint, _ error, retryConfig *Config) time.Durati
 	if attempts > max {
 		attempts = max
 	}
+	// Clamp instead of letting the shift wrap around into a negative duration.
+	if retryConfig.Delay > time.Duration(math.MaxInt64>>attempts) {
+		return time.Duration(math.MaxInt64)
+	}
 
 	return retryConfig.Delay << attempts
 }

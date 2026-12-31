@@ -68,6 +68,17 @@ func TestPolicy(t *testing.T) {
 	durExp := config.Delay << 62
 	assert.DeepEqual(t, durExp, dur)
 
+	// shifting must not overflow into a negative duration
+	config.Delay = time.Second
+	dur = BackOffDelayPolicy(40, nil, &config)
+	assert.DeepEqual(t, time.Duration(math.MaxInt64), dur)
+	config.Delay = time.Duration(2)
+	dur = BackOffDelayPolicy(62, nil, &config)
+	assert.DeepEqual(t, time.Duration(math.MaxInt64), dur)
+	dur = Delay(40, nil, &Config{Delay: time.Second, MaxDelay: time.Minute, DelayPolicy: BackOffDelayPolicy})
+	assert.DeepEqual(t, time.Minute, dur)
+	config.Delay = time.Duration(1)
+
 	dur = Delay(0, nil, &config)
 	assert.DeepEqual(t, 0*time.Millisecond, dur)
 	delayPolicyFunc := func(attempts uint, err error, retryConfig *Config) time.Duration {
