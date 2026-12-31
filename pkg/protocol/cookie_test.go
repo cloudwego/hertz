@@ -258,6 +258,26 @@ func TestCookieSameSite(t *testing.T) {
 	if strings.Contains(s, "SameSite") {
 		t.Fatalf("unexpected SameSite flag in cookie %q", s)
 	}
+
+	for _, src := range []string{
+		"foo=bar; SameSite=",
+		"foo=bar; SameSite=; Path=/",
+		"foo=bar; samesite=",
+		"foo=bar; SAMESITE=; Path=/",
+	} {
+		if err := c.Parse(src); err != nil {
+			t.Fatalf("unexpected error for %q: %s", src, err)
+		}
+		if string(c.Key()) != "foo" || string(c.Value()) != "bar" {
+			t.Fatalf("unexpected key/value for %q: %q=%q", src, c.Key(), c.Value())
+		}
+		if c.SameSite() != CookieSameSiteDisabled {
+			t.Fatalf("unexpected SameSite flag set for %q", src)
+		}
+	}
+	if string(c.Path()) != "/" {
+		t.Fatalf("unexpected path: %q", c.Path())
+	}
 }
 
 func TestCookiePartitioned(t *testing.T) {
