@@ -43,8 +43,28 @@ func ParseChunkSize(r network.Reader) (int, error) {
 			return -1, errors.NewPublic(fmt.Sprintf("cannot read '\r' char at the end of chunk size: %s", err))
 		}
 		// Skip any trailing whitespace after chunk size.
-		if c == ' ' {
+		if c == ' ' || c == '\t' {
 			continue
+		}
+		// RFC 9112 Section 7.1: chunk = chunk-size [ chunk-ext ] CRLF.
+		// A recipient must ignore unrecognized chunk extensions, so skip
+		// everything from the first ';' up to the CRLF.
+		if c == ';' {
+			for {
+				c, err = r.ReadByte()
+				if err != nil {
+					return -1, errors.NewPublic(fmt.Sprintf("cannot read '\\r' char at the end of chunk size: %s", err))
+				}
+				if c == '\r' {
+					break
+				}
+				if c == '\n' {
+					return -1, errors.NewPublic(
+						fmt.Sprintf("unexpected char %q at the end of chunk size. Expected %q", c, '\r'),
+					)
+				}
+			}
+			break
 		}
 		if c != '\r' {
 			return -1, errors.NewPublic(
